@@ -1,0 +1,3 @@
+allow all any from any
+allow tcp 3389 from any
+deny tcp 22 from 203.0.113.0/24
