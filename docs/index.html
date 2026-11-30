@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Mini Firewall Lab — see why a packet is allowed or blocked</title>
+<style>
+  :root {
+    --bg: #0b1220; --panel: #111c2e; --panel-2: #0e1727; --line: #24344d;
+    --ink: #e8eef7; --muted: #93a4bd; --lime: #a3e635; --lime-dim: #1d2f14;
+    --red: #f87171; --red-dim: #331519; --amber: #fbbf24; --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.6 var(--mono); }
+  .wrap { max-width: 1040px; margin: 0 auto; padding: 36px 18px 70px; }
+  header { margin-bottom: 26px; }
+  .kicker { font-size: 11px; letter-spacing: .18em; text-transform: uppercase; color: var(--lime); font-weight: 700; }
+  h1 { font-size: clamp(23px, 3.6vw, 32px); margin: 8px 0 8px; letter-spacing: -.02em; line-height: 1.2; }
+  .lede { color: var(--muted); margin: 0; max-width: 68ch; font-size: 14px; }
+  .grid { display: grid; grid-template-columns: 1.05fr .95fr; gap: 16px; }
+  @media (max-width: 860px) { .grid { grid-template-columns: 1fr; } }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px; }
+  h2 { font-size: 11px; letter-spacing: .14em; text-transform: uppercase; color: var(--muted); margin: 0 0 10px; }
+  textarea {
+    width: 100%; min-height: 190px; resize: vertical; background: var(--panel-2); color: var(--ink);
+    border: 1px solid var(--line); border-radius: 8px; padding: 12px; font: 13px/1.7 var(--mono); tab-size: 2;
+  }
+  textarea:focus, input:focus, select:focus { outline: 2px solid var(--lime); outline-offset: 1px; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: flex-end; }
+  label.f { display: flex; flex-direction: column; gap: 5px; font-size: 11px; color: var(--muted); letter-spacing: .08em; text-transform: uppercase; }
+  input, select {
+    background: var(--panel-2); color: var(--ink); border: 1px solid var(--line); border-radius: 7px;
+    padding: 8px 10px; font: 13px var(--mono); min-width: 0;
+  }
+  input#src { width: 168px; } input#port { width: 92px; }
+  button {
+    font: 700 13px var(--mono); cursor: pointer; border-radius: 8px; padding: 9px 14px;
+    background: var(--lime); color: #0b1220; border: 1px solid var(--lime);
+  }
+  button:hover { filter: brightness(1.1); }
+  button.ghost { background: transparent; color: var(--ink); border-color: var(--line); }
+  .presets { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 10px; }
+  .presets button { font-size: 11px; padding: 5px 9px; background: transparent; color: var(--muted); border-color: var(--line); }
+  .presets button:hover { color: var(--ink); border-color: var(--lime); }
+  #verdict { margin-top: 14px; border-radius: 10px; padding: 14px; border: 1px solid var(--line); background: var(--panel-2); min-height: 96px; }
+  #verdict .tag { font-size: 26px; font-weight: 700; letter-spacing: -.01em; }
+  #verdict.allow { border-color: var(--lime); background: var(--lime-dim); }
+  #verdict.allow .tag { color: var(--lime); }
+  #verdict.deny { border-color: var(--red); background: var(--red-dim); }
+  #verdict.deny .tag { color: var(--red); }
+  #verdict .why { font-size: 12.5px; color: var(--muted); margin-top: 6px; word-break: break-word; }
+  .err { color: var(--red); font-size: 12.5px; margin-top: 8px; white-space: pre-wrap; }
+  pre {
+    background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; padding: 12px;
+    overflow-x: auto; font-size: 12.5px; line-height: 1.75; margin: 0; color: #cfe3ff;
+  }
+  pre .c { color: #5f7492; }
+  .finding { border-left: 3px solid var(--amber); padding: 8px 0 8px 11px; margin-bottom: 10px; font-size: 13px; }
+  .finding .sev { font-size: 10px; letter-spacing: .1em; text-transform: uppercase; font-weight: 700; color: var(--amber); }
+  .finding.critical { border-color: var(--red); } .finding.critical .sev { color: var(--red); }
+  .finding .fix { color: var(--muted); font-size: 12.5px; }
+  .okmsg { color: var(--lime); font-size: 13px; }
+  .stack { display: flex; flex-direction: column; gap: 16px; margin-top: 16px; }
+  footer { margin-top: 30px; color: var(--muted); font-size: 12px; border-top: 1px solid var(--line); padding-top: 14px; }
+  code { background: #1a2942; padding: 1px 5px; border-radius: 4px; color: #cfe3ff; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="kicker">Security tool 06</div>
+    <h1>Why did the firewall block that?</h1>
+    <p class="lede">Edit a policy, send packets at it, and watch first-match evaluation decide. Then export the same policy as real UFW commands and let the audit catch the rules that quietly do nothing.</p>
+  </header>
+
+  <div class="grid">
+    <div class="card">
+      <h2>Policy — first match wins</h2>
+      <textarea id="rules" spellcheck="false"></textarea>
+      <div class="err" id="parseErr"></div>
+      <div class="presets">
+        <button data-preset="web">Web server</button>
+        <button data-preset="risky">Risky policy</button>
+        <button data-preset="locked">Locked down</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Send a packet</h2>
+      <div class="row">
+        <label class="f">Source IP<input id="src" value="203.0.113.9" /></label>
+        <label class="f">Protocol
+          <select id="proto"><option>tcp</option><option>udp</option><option>icmp</option></select>
+        </label>
+        <label class="f">Port<input id="port" value="22" /></label>
+        <button id="send">Send</button>
+      </div>
+      <div class="presets">
+        <button data-pkt="10.1.2.3|tcp|22">SSH from office VPN</button>
+        <button data-pkt="203.0.113.9|tcp|22">SSH from the internet</button>
+        <button data-pkt="203.0.113.9|tcp|443">HTTPS from anywhere</button>
+        <button data-pkt="8.8.8.8|udp|53">DNS from 8.8.8.8</button>
+      </div>
+      <div id="verdict"><div class="why">Send a packet to see the verdict.</div></div>
+    </div>
+  </div>
+
+  <div class="stack">
+    <div class="card">
+      <h2>Policy audit</h2>
+      <div id="audit"></div>
+    </div>
+    <div class="card">
+      <h2>Equivalent UFW commands</h2>
+      <pre id="ufw"></pre>
+    </div>
+  </div>
+
+  <footer>
+    CLI: <code>python fwlab.py simulate policy.rules packets.json</code> · <code>python fwlab.py ufw policy.rules</code> · <code>python fwlab.py audit policy.rules</code><br />
+    Only ever apply firewall rules to machines you own or administer.
+  </footer>
+</div>
+<script src="fw.js"></script>
+<script>
+(function () {
+  "use strict";
+  var PRESETS = {
+    web: "allow tcp 22 from 10.0.0.0/8     # SSH from the office VPN only\nallow tcp 443 from any           # HTTPS to the world\nallow tcp 80 from any            # HTTP, redirects to HTTPS\ndeny  all any from any           # catch-all",
+    risky: "allow all any from any\nallow tcp 3389 from any\nallow tcp 21 from any\ndeny tcp 22 from 203.0.113.0/24",
+    locked: "allow tcp 22 from 10.0.0.0/8\nallow tcp 443 from any\ndeny all any from any"
+  };
+  var $ = function (id) { return document.getElementById(id); };
+  var current = [];
+
+  function esc(s) {
+    return String(s).replace(/[&<>"']/g, function (c) {
+      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+    });
+  }
+
+  function refresh() {
+    var errBox = $("parseErr");
+    try {
+      current = FwEngine.parseRules($("rules").value);
+      errBox.textContent = "";
+    } catch (e) {
+      current = [];
+      errBox.textContent = e.message;
+    }
+    renderUfw();
+    renderAudit();
+  }
+
+  function renderUfw() {
+    var cmds = FwEngine.toUfw(current);
+    $("ufw").innerHTML = cmds.map(function (line) {
+      return line.charAt(0) === "#" ? '<span class="c">' + esc(line) + "</span>" : esc(line);
+    }).join("\n");
+  }
+
+  function renderAudit() {
+    var findings = FwEngine.audit(current, "deny");
+    var box = $("audit");
+    if (!findings.length) {
+      box.innerHTML = '<div class="okmsg">No problems found. This policy only opens what it names, and the default is deny.</div>';
+      return;
+    }
+    box.innerHTML = findings.map(function (f) {
+      return '<div class="finding ' + esc(f.severity) + '"><span class="sev">' + esc(f.severity) + "</span> · rule " + esc(f.rule) +
+        "<div>" + esc(f.issue) + '</div><div class="fix">fix: ' + esc(f.fix) + "</div></div>";
+    }).join("");
+  }
+
+  function send() {
+    var box = $("verdict");
+    var pkt;
+    try {
+      pkt = FwEngine.normalizePacket({ src: $("src").value, proto: $("proto").value, port: $("port").value });
+    } catch (e) {
+      box.className = "";
+      box.innerHTML = '<div class="tag">Bad packet</div><div class="why">' + esc(e.message) + "</div>";
+      return;
+    }
+    if ($("proto").value === "icmp") pkt.port = null;
+    var res = FwEngine.evaluate(current, pkt, "deny");
+    box.className = res.action;
+    var portTxt = pkt.port === null ? "any port" : "port " + pkt.port;
+    box.innerHTML = '<div class="tag">' + res.action.toUpperCase() + '</div><div class="why">' +
+      esc(pkt.proto + " · " + portTxt + " · from " + pkt.src) + "<br />" + esc(res.reason) + "</div>";
+  }
+
+  $("rules").addEventListener("input", refresh);
+  $("send").addEventListener("click", send);
+  $("proto").addEventListener("change", function () {
+    $("port").disabled = $("proto").value === "icmp";
+    if ($("proto").value === "icmp") $("port").value = "";
+  });
+
+  Array.prototype.forEach.call(document.querySelectorAll("[data-preset]"), function (b) {
+    b.addEventListener("click", function () {
+      $("rules").value = PRESETS[b.getAttribute("data-preset")];
+      refresh();
+    });
+  });
+
+  Array.prototype.forEach.call(document.querySelectorAll("[data-pkt]"), function (b) {
+    b.addEventListener("click", function () {
+      var p = b.getAttribute("data-pkt").split("|");
+      $("src").value = p[0]; $("proto").value = p[1]; $("port").value = p[2];
+      $("port").disabled = p[1] === "icmp";
+      send();
+    });
+  });
+
+  $("rules").value = PRESETS.web;
+  refresh();
+  window.__fwTest = { refresh: refresh, send: send, getRules: function () { return current; } };
+})();
+</script>
+</body>
+</html>
