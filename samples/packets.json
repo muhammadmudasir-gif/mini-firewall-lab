@@ -1,0 +1,6 @@
+[
+ {"src":"203.0.113.9","proto":"tcp","port":22},
+ {"src":"203.0.113.9","proto":"tcp","port":443},
+ {"src":"10.1.2.3","proto":"tcp","port":22},
+ {"src":"8.8.8.8","proto":"udp","port":53}
+]
