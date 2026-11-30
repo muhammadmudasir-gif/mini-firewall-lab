@@ -1,0 +1,5 @@
+# A typical small web server policy
+allow tcp 22 from 10.0.0.0/8     # SSH from the office VPN only
+allow tcp 443 from any           # HTTPS to the world
+allow tcp 80 from any            # HTTP, redirects to HTTPS
+deny  all any from any           # catch-all
